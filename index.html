@@ -97,6 +97,14 @@ textarea{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px
 textarea:focus,select:focus{border-color:var(--p)}
 select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.9rem;background:#fff;margin-top:6px}
 .kc{font-size:.78rem;font-weight:700;color:var(--p);margin-top:4px}
+.kbox{border:1.5px solid var(--bd);border-radius:10px;padding:8px 10px;margin-top:8px;background:#f9fafb}
+.ktop{display:flex;justify-content:space-between;align-items:center;font-size:.8rem;margin-bottom:6px;gap:6px}
+.kst{font-weight:700}
+.krow{display:flex;gap:6px;align-items:center}
+.krow input{flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace}
+.kbtn{border:1px solid #d1d5db;background:#fff;border-radius:8px;padding:9px 11px;font-size:1rem}
+.kdel{color:#dc2626;border-color:#fca5a5;font-weight:700}
+.kadd{width:100%;margin-top:8px;padding:10px}
 </style>
 </head>
 <body>
@@ -108,12 +116,12 @@ select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;f
 <div class="wrap" id="mainView">
   <div class="card" id="apiPanel">
     <b>⚙️ Settings</b>
-    <label class="lbl" for="keyInput">🔑 Google Gemini API Keys (one per line)</label>
+    <label class="lbl" for="gAdd">🔑 Google Gemini API Keys (one box per key)</label>
     <div class="hint">Add as many as you like. Stored only in this phone's browser.</div>
-    <textarea id="keyInput" rows="4" placeholder="AIzaSy...&#10;AIzaSy...&#10;AIzaSy..." autocomplete="off" spellcheck="false"></textarea>
+    <div id="gList"></div><button class="btn bo kadd" id="gAdd" type="button">+ Add Gemini key</button>
     <div class="kc" id="gCount"></div>
-    <label class="lbl" for="groqInput">⚡ Groq API Key(s) — backup (one per line)</label>
-    <textarea id="groqInput" rows="2" placeholder="gsk_..." autocomplete="off" spellcheck="false"></textarea>
+    <label class="lbl" for="qAdd">⚡ Groq API Keys — backup</label>
+    <div id="qList"></div><button class="btn bo kadd" id="qAdd" type="button">+ Add Groq key</button>
     <div class="kc" id="qCount"></div>
     <label class="lbl" for="modeSel">Reading mode</label>
     <select id="modeSel"><option value="auto">Auto: Gemini Keys First → Groq Backup</option><option value="groq">Groq Only (Fastest)</option></select>
@@ -214,10 +222,10 @@ const getKeys=k=>parseKeys(ls.get(k));
 const cdLoad=()=>{try{const o=JSON.parse(ls.get(CDK)||"{}"),n=Date.now();for(const k in o)if(o[k]<n)delete o[k];return o}catch{return{}}};
 const cdSet=(id,ms)=>{const o=cdLoad();o[id]=Date.now()+ms;ls.set(CDK,JSON.stringify(o))};
 if(!ls.get(GK)&&ls.get(KEY))ls.set(GK,ls.get(KEY));
-$("keyInput").value=getKeys(GK).join("\n");$("groqInput").value=getKeys(QK).join("\n");$("modeSel").value=ls.get(MK)||"auto";
+$("modeSel").value=ls.get(MK)||"auto";
 $("shopInput").value=ls.get(SK)||"";
 function counts(){
-  const g=parseKeys($("keyInput").value).length,q=parseKeys($("groqInput").value).length;
+  const g=readKeys("gList").length,q=readKeys("qList").length;
   const gs=getKeys(GK).length,qs=getKeys(QK).length;
   $("gCount").textContent=g+" Gemini key"+(g===1?"":"s")+(g===gs?" saved":" (not saved yet)");
   $("qCount").textContent=q+" Groq key"+(q===1?"":"s")+(q===qs?" saved":" (not saved yet)");
@@ -226,19 +234,87 @@ function pool(){
   const cd=cdLoad(),gk=getKeys(GK),qk=getKeys(QK);
   const cool=(ks,ms,pre)=>ks.filter(k=>cd["inv|"+k.slice(-8)]||ms.every(m=>cd["m|"+m]||cd[pre+"|"+k.slice(-8)+"|"+m])).length;
   const gc=cool(gk,GEMINI_MODELS,"g"),qc=cool(qk,GROQ_MODELS,"q");
+  refreshBoxes();
   $("poolStatus").textContent=`Gemini — Active: ${gk.length-gc} | Cooldown: ${gc}   •   Groq — Active: ${qk.length-qc} | Cooldown: ${qc}`;
 }
-$("keyInput").oninput=$("groqInput").oninput=counts;
+/* ---------- one box per key ---------- */
+const readKeys=id=>parseKeys([...document.querySelectorAll("#"+id+" .kin")].map(i=>i.value).join("\n"));
+const classify=k=>/^AIza/.test(k)?"g":/^gsk_/.test(k)?"q":"";
+function keyState(k,pre){
+  const cd=cdLoad(),s=k.slice(-8),ms=pre==="g"?GEMINI_MODELS:GROQ_MODELS;
+  if(!k)return["⬜ Empty","#6b7280"];
+  const kind=classify(k);
+  if(kind&&kind!==pre)return["⚠️ Wrong section — will move to the right one on Save","#b45309"];
+  if(!kind)return["⚠️ Key not recognised — please check","#b45309"];
+  if(cd["inv|"+s])return["❌ Invalid key","#991b1b"];
+  if(ms.every(m=>cd["m|"+m]||cd[pre+"|"+s+"|"+m]))return["⏳ Cooling down","#854d0e"];
+  return["✅ Active","#047857"];
+}
+function refreshBoxes(){
+  ["gList","qList"].forEach(id=>{
+    const pre=id==="gList"?"g":"q",name=pre==="g"?"Gemini":"Groq";
+    [...document.querySelectorAll("#"+id+" .kbox")].forEach((d,i)=>{
+      const k=d.querySelector(".kin").value.trim(),[t,c]=keyState(k,pre);
+      d.querySelector(".kno").textContent=name+" Key #"+(i+1)+(k?" (…"+k.slice(-4)+")":"");
+      const st=d.querySelector(".kst");st.textContent=t;st.style.color=c;
+    });
+  });
+}
+function addBox(id,val){
+  const d=document.createElement("div");d.className="kbox";
+  const top=document.createElement("div");top.className="ktop";
+  const no=document.createElement("b");no.className="kno";
+  const st=document.createElement("span");st.className="kst";
+  top.append(no,st);
+  const row=document.createElement("div");row.className="krow";
+  const inp=document.createElement("input");inp.type="password";inp.className="kin";inp.value=val||"";
+  inp.placeholder=id==="gList"?"AIzaSy...":"gsk_...";inp.autocomplete="off";inp.spellcheck=false;
+  inp.oninput=()=>{counts();refreshBoxes()};
+  inp.onpaste=e=>{
+    const t=(e.clipboardData||window.clipboardData).getData("text"),ks=parseKeys(t),here=id==="gList"?"g":"q";
+    if(ks.length>1||(ks.length===1&&classify(ks[0])&&classify(ks[0])!==here)){
+      e.preventDefault();
+      const whole=inp.value===""||(inp.selectionStart===0&&inp.selectionEnd===inp.value.length);
+      let used=false,moved=0;
+      ks.forEach(k=>{
+        const tg=classify(k)||here,tid=tg==="g"?"gList":"qList";
+        if(tid===id&&!used&&whole){inp.value=k;used=true}
+        else{addBox(tid,k);if(tid!==id)moved++}
+      });
+      if(!used&&inp.value===""&&$(id).children.length>1)d.remove();
+      counts();refreshBoxes();
+      toast(ks.length+(ks.length===1?" key":" keys")+" added"+(moved?" ("+moved+" moved to the other section)":""));
+    }
+  };
+  const eye=document.createElement("button");eye.type="button";eye.className="kbtn";eye.textContent="👁";
+  eye.onclick=()=>{inp.type=inp.type==="password"?"text":"password"};
+  const del=document.createElement("button");del.type="button";del.className="kbtn kdel";del.textContent="✕";
+  del.onclick=()=>{d.remove();counts();refreshBoxes()};
+  row.append(inp,eye,del);d.append(top,row);
+  $(id).appendChild(d);refreshBoxes();
+  return inp;
+}
+function fillBoxes(id,keys){
+  $(id).innerHTML="";
+  keys.forEach(k=>addBox(id,k));
+  if(!keys.length)addBox(id,"");
+}
+fillBoxes("gList",getKeys(GK));fillBoxes("qList",getKeys(QK));
+$("gAdd").onclick=()=>addBox("gList","").focus();
+$("qAdd").onclick=()=>addBox("qList","").focus();
 counts();pool();
 if(!getKeys(GK).length&&!getKeys(QK).length)$("apiPanel").classList.add("open");
 $("keyBtn").onclick=()=>{showView("main");$("apiPanel").classList.toggle("open");pool()};
 $("resetBtn").onclick=()=>{ls.set(CDK,"{}");pool();toast("Key status reset")};
 $("saveBtn").onclick=()=>{
-  ls.set(GK,parseKeys($("keyInput").value).join("\n"));
-  ls.set(QK,parseKeys($("groqInput").value).join("\n"));
+  const gOut=[],qOut=[];
+  readKeys("gList").forEach(k=>(classify(k)==="q"?qOut:gOut).push(k));
+  readKeys("qList").forEach(k=>(classify(k)==="g"?gOut:qOut).push(k));
+  ls.set(GK,parseKeys(gOut.join("\n")).join("\n"));
+  ls.set(QK,parseKeys(qOut.join("\n")).join("\n"));
   ls.set(MK,$("modeSel").value);ls.set(LK,"0");
   ls.set(SK,$("shopInput").value.trim());
-  $("keyInput").value=getKeys(GK).join("\n");$("groqInput").value=getKeys(QK).join("\n");
+  fillBoxes("gList",getKeys(GK));fillBoxes("qList",getKeys(QK));
   counts();pool();$("keyStatus").textContent="✓ Settings saved";
   setTimeout(()=>{if(getKeys(GK).length||getKeys(QK).length)$("apiPanel").classList.remove("open")},700);
 };
