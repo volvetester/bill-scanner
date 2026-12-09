@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#065f46">
+<title>Grocery Bill Book</title>
+<style>
+:root{--p:#065f46;--bg:#f3f4f6;--card:#fff;--text:#111827;--muted:#6b7280;--bd:#e5e7eb}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);padding-bottom:150px}
+body.hist{padding-bottom:20px}
+header{background:var(--p);color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;position:sticky;top:0;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+header h1{margin:0;font-size:1.05rem}
+.hb{display:flex;gap:6px}
+.kb{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 10px;font-size:.82rem;font-weight:600}
+.wrap{max-width:600px;margin:0 auto;padding:12px}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px;border:1px solid var(--bd);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+#apiPanel{display:none;border-left:4px solid var(--p)}#apiPanel.open{display:block}
+.row{display:flex;gap:8px;margin-top:8px}
+.lbl{font-size:.82rem;font-weight:700;margin-top:10px;display:block}
+input[type=password],input[type=text],input[type=number],input[type=date]{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.95rem;outline:none;background:#fff}
+input:focus{border-color:var(--p)}
+.btn{border:none;border-radius:10px;padding:12px 14px;font-size:.95rem;font-weight:600;cursor:pointer}
+.bp{background:var(--p);color:#fff}.bs{background:#e5e7eb;color:#1f2937}.bo{background:#fff;color:var(--p);border:1.5px solid var(--p)}
+.bd2{background:#fee2e2;color:#991b1b}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
+.grid .btn{padding:16px 8px;font-size:1rem;border-radius:12px}
+#previewBox{display:none;margin-top:12px;text-align:center}
+#previewImg{max-height:170px;max-width:100%;border-radius:8px;border:1px solid var(--bd);object-fit:contain;cursor:zoom-in}
+#previewImg.big{max-height:80vh;cursor:zoom-out}
+.hint{font-size:.75rem;color:var(--muted);margin-top:4px}
+#loader{display:none;text-align:center;font-weight:600;color:var(--p)}
+.spin{width:32px;height:32px;border:4px solid #d1fae5;border-top-color:var(--p);border-radius:50%;animation:s .8s linear infinite;margin:0 auto 10px}
+@keyframes s{to{transform:rotate(360deg)}}
+.alert{display:none;padding:10px 12px;border-radius:8px;font-size:.88rem;font-weight:600;margin-bottom:10px;line-height:1.5}
+.red{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}
+.yel{background:#fef9c3;color:#854d0e;border:1px solid #eab308}
+.item{display:grid;grid-template-columns:24px 1fr 96px 32px;gap:8px;align-items:center;padding:8px;border:1px solid var(--bd);border-radius:8px;margin-bottom:6px;background:#fff}
+.item.doubt{background:#fef9c3;border:1.5px solid #eab308}
+.item.doubt .pr{border-color:#dc2626;border-width:2px}
+.sn{font-size:.85rem;color:var(--muted);font-weight:700}
+.det{display:flex;flex-direction:column;gap:3px;min-width:0}
+.nm{border:1px solid transparent!important;background:transparent;font-weight:600;padding:4px 6px!important}
+.nm:focus{background:#fff;border-color:#d1d5db!important}
+.badge{display:flex;align-items:center;gap:6px;font-size:.78rem;color:#854d0e;font-weight:700;padding-left:6px}
+.ok{background:#eab308;color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:.75rem;font-weight:700}
+.pr{text-align:right;font-weight:700;font-size:1.05rem;padding:8px!important}
+.del{background:none;border:none;color:#dc2626;font-size:1.15rem;font-weight:700;padding:4px}
+.bar{position:fixed;bottom:0;left:0;right:0;background:#111827;color:#fff;padding:10px 14px;z-index:30;box-shadow:0 -3px 10px rgba(0,0,0,.2)}
+body.hist .bar{display:none}
+.bi{max-width:600px;margin:0 auto}
+.bt{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px}
+.tl{font-size:.8rem;color:#9ca3af}.ta{font-size:1.6rem;font-weight:800;color:#34d399;line-height:1.1}
+.ba{display:flex;gap:6px}
+.bb{flex:1;padding:11px 4px;border-radius:8px;border:none;font-weight:700;font-size:.82rem;color:#fff}
+#histView{display:none}
+.dnav{display:flex;gap:6px;align-items:center}
+.dnav .btn{padding:10px 12px}
+.sum{display:flex;justify-content:space-between;align-items:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px;margin-bottom:12px}
+.sum b{font-size:1.3rem;color:var(--p)}
+.bill{background:#fff;border:1px solid var(--bd);border-radius:10px;margin-bottom:8px;overflow:hidden}
+.bh{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;cursor:pointer;gap:8px}
+.bh .l{min-width:0}
+.bh .t1{font-weight:700;font-size:.92rem}
+.bh .t2{font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bh .amt{font-weight:800;font-size:1.05rem;color:var(--p);white-space:nowrap}
+.bx{display:none;border-top:1px dashed var(--bd);padding:10px 12px;background:#fafafa}
+.bill.open .bx{display:block}
+.ln{display:flex;justify-content:space-between;font-size:.88rem;padding:3px 0;gap:8px}
+.bact{display:flex;gap:6px;margin-top:10px}
+.bact .btn{flex:1;padding:10px 4px;font-size:.85rem}
+.empty{text-align:center;color:var(--muted);font-size:.9rem;padding:18px 8px}
+#toast{position:fixed;left:50%;bottom:160px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:20px;font-size:.88rem;font-weight:600;z-index:50;display:none;box-shadow:0 4px 12px rgba(0,0,0,.3)}
+#printArea{display:none}
+@media print{
+  header,.wrap,.bar,#toast{display:none!important}
+  body{background:#fff;padding:0}
+  #printArea{display:block!important;max-width:420px;margin:0 auto;padding:16px;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#000}
+  #printArea h2{text-align:center;margin:0 0 4px;font-size:1.3rem}
+  #printArea .meta{display:flex;justify-content:space-between;font-size:.85rem;margin:2px 0}
+  #printArea table{width:100%;border-collapse:collapse;margin-top:10px;font-size:.92rem}
+  #printArea th{border-top:1.5px solid #000;border-bottom:1.5px solid #000;padding:5px 3px;text-align:left}
+  #printArea td{padding:4px 3px;border-bottom:1px dotted #999;vertical-align:top}
+  #printArea .r{text-align:right;white-space:nowrap}
+  #printArea .tot{display:flex;justify-content:space-between;font-size:1.15rem;font-weight:800;border-top:1.5px solid #000;border-bottom:1.5px solid #000;padding:6px 3px;margin-top:6px}
+  #printArea .ty{text-align:center;font-size:.8rem;margin-top:12px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧾 Grocery Bill Book</h1>
+  <div class="hb"><button class="kb" id="histBtn" type="button">📜 History</button><button class="kb" id="keyBtn" type="button">⚙️</button></div>
+</header>
+
+<div class="wrap" id="mainView">
+  <div class="card" id="apiPanel">
+    <b>⚙️ Settings</b>
+    <label class="lbl" for="keyInput">🔑 Google Gemini API Key</label>
+    <div class="hint">Stored only in this phone's browser.</div>
+    <input type="password" id="keyInput" placeholder="Paste your AIzaSy... key here" style="margin-top:6px">
+    <label class="lbl" for="shopInput">🏪 Shop name (printed on the bill)</label>
+    <input type="text" id="shopInput" placeholder="e.g. Sharma General Store" style="margin-top:6px">
+    <div class="row"><button class="btn bp" id="saveBtn" type="button" style="width:100%">Save settings</button></div>
+    <div id="keyStatus" style="font-size:.8rem;margin-top:6px;color:var(--p);font-weight:600"></div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <button class="btn bp" id="camBtn" type="button">📷 Take Photo</button>
+      <button class="btn bo" id="galBtn" type="button">🖼️ From Gallery</button>
+    </div>
+    <input type="file" id="camIn" accept="image/*" capture="environment" hidden>
+    <input type="file" id="galIn" accept="image/*" hidden>
+    <div id="previewBox"><img id="previewImg" alt="Photo of the slip"><div class="hint">Tap the photo to zoom. Photos are never saved — only the bill amounts are.</div></div>
+  </div>
+
+  <div class="card" id="loader"><div class="spin"></div>Reading the slip and calculating...</div>
+  <div class="alert red" id="serialAlert"></div>
+  <div class="alert yel" id="doubtAlert"></div>
+
+  <div class="card" id="result">
+    <label class="lbl" for="custIn" style="margin-top:0">👤 Customer name (optional, shown on the bill)</label>
+    <input type="text" id="custIn" placeholder="e.g. Ramesh ji" style="margin:6px 0 12px">
+    <div style="display:flex;justify-content:space-between;margin-bottom:10px"><b>Items &amp; prices (tap to edit)</b><span id="cnt" style="font-size:.82rem;color:var(--muted);font-weight:600"></span></div>
+    <div id="list"></div>
+    <div class="hint" id="modelTag" style="margin-top:8px"></div>
+    <button class="btn bs" id="addBtn" type="button" style="width:100%;margin-top:8px">+ Add item manually</button>
+  </div>
+</div>
+
+<div class="wrap" id="histView">
+  <div class="card">
+    <b>📅 Select date</b>
+    <div class="dnav" style="margin-top:8px">
+      <button class="btn bs" id="dPrev" type="button">◀</button>
+      <input type="date" id="hDate">
+      <button class="btn bs" id="dNext" type="button">▶</button>
+    </div>
+    <div class="row"><button class="btn bo" id="dToday" type="button" style="flex:1">Today</button><button class="btn bs" id="backBtn" type="button" style="flex:1">← Back to billing</button></div>
+  </div>
+  <div class="sum"><div><div class="hint" style="margin:0">Bills on this day</div><div id="sCnt" style="font-weight:700">0 bills</div></div><b id="sTot">₹ 0</b></div>
+  <div id="hList"></div>
+</div>
+
+<div class="bar"><div class="bi">
+  <div class="bt"><div><div class="tl" id="bc">Total items: 0</div><div class="ta" id="gt">₹ 0</div></div></div>
+  <div class="ba">
+    <button class="bb" id="saveBill" type="button" style="background:#047857">💾 Save</button>
+    <button class="bb" id="printBtn" type="button" style="background:#1d4ed8">🖨️ Print</button>
+    <button class="bb" id="copyBtn" type="button" style="background:#0f766e">📋 Copy</button>
+    <button class="bb" id="newBtn" type="button" style="background:#374151">🔄 New</button>
+  </div>
+</div></div>
+
+<div id="toast"></div>
+<div id="printArea"></div>
+
+<script>
+const KEY="grocery_gemini_api_key",BK="grocery_bills_v1",CK="grocery_bill_counter",SK="grocery_shop_name";
+const MODELS=["gemini-3.8-flash","gemini-2.5-flash"];
+let items=[],lastSerial=0,cust="",currentId=null,dirty=false,openId=null;
+const $=id=>document.getElementById(id);
+const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch{return false}}};
+const store={get:()=>ls.get(KEY),set:v=>ls.set(KEY,v)};
+const loadBills=()=>{try{const a=JSON.parse(ls.get(BK)||"[]");return Array.isArray(a)?a:[]}catch{return[]}};
+const saveBills=a=>ls.set(BK,JSON.stringify(a));
+const fmt=n=>"₹ "+Number(n).toLocaleString("en-IN");
+const sum=()=>items.reduce((s,r)=>s+(Math.round(Number(r.price))||0),0);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad=n=>String(n).padStart(2,"0");
+const dateKey=ts=>{const d=new Date(ts);return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
+const fmtDate=ts=>new Date(ts).toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+const fmtTime=ts=>new Date(ts).toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",hour12:true});
+function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",1800)}
+
+/* ---------- settings ---------- */
+if(store.get()){$("keyInput").value=store.get();$("keyStatus").textContent="✓ Key saved"}else $("apiPanel").classList.add("open");
+$("shopInput").value=ls.get(SK)||"";
+$("keyBtn").onclick=()=>{showView("main");$("apiPanel").classList.toggle("open")};
+$("saveBtn").onclick=()=>{
+  const v=$("keyInput").value.trim();
+  if(v)store.set(v);
+  ls.set(SK,$("shopInput").value.trim());
+  $("keyStatus").textContent="✓ Settings saved";
+  setTimeout(()=>{if(store.get())$("apiPanel").classList.remove("open")},700);
+};
+
+/* ---------- views ---------- */
+function showView(v){
+  const h=v==="hist";
+  $("mainView").style.display=h?"none":"block";
+  $("histView").style.display=h?"block":"none";
+  document.body.classList.toggle("hist",h);
+  if(h)renderHist();
+  window.scrollTo(0,0);
+}
+$("histBtn").onclick=()=>{if(!$("hDate").value)$("hDate").value=dateKey(Date.now());showView("hist")};
+$("backBtn").onclick=()=>showView("main");
+
+/* ---------- photo ---------- */
+$("previewImg").onclick=()=>$("previewImg").classList.toggle("big");
+$("camBtn").onclick=()=>$("camIn").click();
+$("galBtn").onclick=()=>$("galIn").click();
+$("camIn").onchange=e=>pick(e.target.files[0]);
+$("galIn").onchange=e=>pick(e.target.files[0]);
+
+function compress(file,max=1400,q=.82){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(file),img=new Image();
+    img.onload=()=>{
+      let w=img.width,h=img.height;
+      if(w>max||h>max){if(w>h){h=Math.round(h*max/w);w=max}else{w=Math.round(w*max/h);h=max}}
+      const c=document.createElement("canvas");c.width=w;c.height=h;
+      c.getContext("2d").drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url);
+      const d=c.toDataURL("image/jpeg",q);res({dataUrl:d,base64:d.split(",")[1]});
+    };
+    img.onerror=()=>rej(new Error("Could not open the photo."));
+    img.src=url;
+  });
+}
+
+async function pick(file){
+  if(!file)return;
+  const key=store.get();
+  if(!key){$("apiPanel").classList.add("open");alert("Please save your Gemini API key first.");return}
+  if(items.length&&dirty&&!confirm("Reading a new photo will replace the items on screen (unsaved changes will be lost). Continue?")){$("camIn").value="";$("galIn").value="";return}
+  try{
+    $("loader").style.display="block";$("serialAlert").style.display=$("doubtAlert").style.display="none";
+    const {dataUrl,base64}=await compress(file);
+    $("previewImg").classList.remove("big");$("previewImg").src=dataUrl;$("previewBox").style.display="block";
+    await analyze(key,base64);
+  }catch(err){alert("Error: "+(err.message||"Could not process the photo."))}
+  finally{$("loader").style.display="none";$("camIn").value="";$("galIn").value=""}
+}
+
+async function analyze(key,b64){
+  const prompt=`You are an experienced Indian grocery-store accountant. Read this handwritten grocery slip (Hindi/Devanagari, Hinglish or English) and extract only the billable prices:
+1. Write each 'item' name in clear English, including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
+2. If the slip has only numbers (no names), or no ₹/Rs symbol, extract the price of every line and name the unnamed lines 'Item 1', 'Item 2', and so on.
+3. If a line has both a quantity and a price without units (for example '5 biscuit 25' or 'jeera 100 45'), treat only the right-most number at the end of the line as the 'price' and keep the quantity in the 'item'.
+4. Never include: the date written at the top (such as 9/12/26), phone numbers, serial numbers (1, 2, 3...), or any total/balance already written at the bottom.
+5. If an old price is struck out and a new one is written, take the new price and set doubt=true. If any digit is blurry, scribbled, overwritten or unclear (such as 1 vs 7, 3 vs 8, 0 vs 6, 4 vs 9, 5 vs 6, 2 vs 7), set doubt=true, otherwise false. When doubt=true, explain in doubt_note which digit looks like which (for example '7 or 1', '4 or 9') and in which price.
+6. All prices are in whole rupees only (integers) with no decimals or paise. Do not treat dots, dashes or symbols (such as 25/-, 25.-, 25=) as part of the number; take just 25.
+7. If the slip has serial numbers, give the last serial number in last_serial_no, otherwise 0.`;
+  const body={
+    contents:[{parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],
+    generationConfig:{temperature:.1,responseMimeType:"application/json",responseSchema:{type:"OBJECT",properties:{
+      last_serial_no:{type:"INTEGER",description:"Last serial number written on the slip, otherwise 0"},
+      items:{type:"ARRAY",items:{type:"OBJECT",properties:{
+        item:{type:"STRING",description:"English item name (with quantity), or 'Item 1', 'Item 2'"},
+        price:{type:"INTEGER",description:"Only the final price of that line, in whole rupees (no decimals)"},
+        doubt:{type:"BOOLEAN",description:"true if a digit is blurry/struck out/unclear"},
+        doubt_note:{type:"STRING",description:"Short reason if doubt is true, such as '7 or 1'; otherwise empty"}},
+        required:["item","price","doubt"]}}},
+      required:["last_serial_no","items"]}}
+  };
+  let lastErr="API request failed.";
+  for(const model of MODELS){
+    try{
+      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const data=await r.json();
+      if(!r.ok){
+        lastErr=data?.error?.message||lastErr;
+        if(r.status===400&&/api key/i.test(lastErr))throw new Error("Invalid API key. Please check it.");
+        continue;
+      }
+      const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if(!txt)continue;
+      const p=JSON.parse(txt.replace(/```json|```/g,"").trim());
+      lastSerial=Number(p.last_serial_no)||0;
+      items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||""}));
+      currentId=null;dirty=true;
+      $("modelTag").textContent="Model used: "+model;
+      render();
+      return;
+    }catch(err){
+      if(/Invalid API key/.test(err.message))throw err;
+      lastErr=err.message||lastErr;
+    }
+  }
+  throw new Error(lastErr);
+}
+
+/* ---------- current bill ---------- */
+$("custIn").oninput=e=>{cust=e.target.value;dirty=true};
+
+function render(){
+  const box=$("list");box.innerHTML="";
+  if(!items.length){
+    const e=document.createElement("div");e.className="empty";
+    e.textContent="No items yet. Take a photo of the slip, or add items manually.";
+    box.appendChild(e);
+  }
+  items.forEach((row,i)=>{
+    const d=document.createElement("div");d.className="item"+(row.doubt?" doubt":"");
+    const sn=document.createElement("span");sn.className="sn";sn.textContent=(i+1)+".";
+    const det=document.createElement("div");det.className="det";
+    const nm=document.createElement("input");nm.type="text";nm.className="nm";nm.value=row.item;
+    nm.oninput=e=>{items[i].item=e.target.value;dirty=true};
+    det.appendChild(nm);
+    if(row.doubt){
+      const b=document.createElement("div");b.className="badge";
+      const sp=document.createElement("span");sp.textContent="⚠️ Check digit"+(row.note?": "+row.note:"");b.appendChild(sp);
+      const ok=document.createElement("button");ok.type="button";ok.className="ok";ok.textContent="✓ OK";
+      ok.onclick=()=>{items[i].doubt=false;render()};
+      b.appendChild(ok);det.appendChild(b);
+    }
+    const pr=document.createElement("input");pr.type="number";pr.step="1";pr.min="0";pr.inputMode="numeric";pr.className="pr";pr.value=row.price;
+    pr.oninput=e=>{items[i].price=parseInt(e.target.value,10)||0;dirty=true;totals()};
+    const del=document.createElement("button");del.type="button";del.className="del";del.textContent="✕";del.title="Remove";
+    del.onclick=()=>{items.splice(i,1);dirty=true;render()};
+    d.append(sn,det,pr,del);box.appendChild(d);
+  });
+  totals();
+}
+
+function totals(){
+  $("gt").textContent=fmt(sum());
+  $("bc").textContent="Total items: "+items.length;
+  $("cnt").textContent=items.length+(items.length===1?" item":" items");
+  const sa=$("serialAlert");
+  if(lastSerial>0&&items.length!==lastSerial){
+    sa.style.display="block";
+    sa.textContent=`⚠️ A line may be missing: the last serial number on the slip is ${lastSerial}, but ${items.length} items were read. Please check!`;
+  }else sa.style.display="none";
+  const n=items.filter(r=>r.doubt).length,da=$("doubtAlert");
+  if(n>0){da.style.display="block";da.textContent=`⚠️ ${n} ${n===1?"digit is":"digits are"} unclear (shown in yellow). Compare with the photo and tap '✓ OK'.`}
+  else da.style.display="none";
+}
+
+$("addBtn").onclick=()=>{items.push({item:`Item ${items.length+1}`,price:0,doubt:false});dirty=true;render()};
+
+/* ---------- save / print / copy ---------- */
+function saveCurrent(){
+  if(!items.length){alert("Add at least one item first.");return null}
+  if(items.some(r=>r.doubt)&&!confirm("Some digits are still marked unclear. Save anyway?"))return null;
+  const bills=loadBills();
+  const clean=items.map(r=>({item:(String(r.item||"").trim())||"Item",price:Math.round(Number(r.price))||0}));
+  const total=clean.reduce((s,r)=>s+r.price,0);
+  const name=cust.trim();
+  let bill=null;
+  if(currentId){
+    const idx=bills.findIndex(b=>b.id===currentId);
+    if(idx>=0){bills[idx]={...bills[idx],name,items:clean,total};bill=bills[idx]}
+  }
+  if(!bill){
+    const n=(parseInt(ls.get(CK),10)||0)+1;
+    bill={id:"b"+Date.now(),no:n,ts:Date.now(),name,items:clean,total};
+    bills.push(bill);
+    ls.set(CK,String(n));
+  }
+  if(!saveBills(bills)){alert("Could not save: phone storage is full or blocked.");return null}
+  currentId=bill.id;dirty=false;
+  return bill;
+}
+
+$("saveBill").onclick=()=>{const b=saveCurrent();if(b)toast("✓ Bill #"+b.no+" saved — "+fmtTime(b.ts))};
+
+function printBill(b){
+  const shop=(ls.get(SK)||"").trim();
+  const rows=b.items.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.item)}</td><td class="r">₹ ${r.price.toLocaleString("en-IN")}</td></tr>`).join("");
+  $("printArea").innerHTML=
+    `<h2>${esc(shop||"Bill")}</h2>`+
+    `<div class="meta"><span>Bill No: ${b.no}</span><span>Date: ${fmtDate(b.ts)}</span></div>`+
+    `<div class="meta"><span>${b.name?"Name: "+esc(b.name):""}</span><span>Time: ${fmtTime(b.ts)}</span></div>`+
+    `<table><thead><tr><th style="width:8%">#</th><th>Item</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>`+
+    `<div class="tot"><span>Total (${b.items.length} ${b.items.length===1?"item":"items"})</span><span>₹ ${b.total.toLocaleString("en-IN")}</span></div>`+
+    `<div class="ty">Thank you! Visit again.</div>`;
+  setTimeout(()=>window.print(),100);
+}
+
+$("printBtn").onclick=()=>{const b=saveCurrent();if(b)printBill(b)};
+
+$("copyBtn").onclick=async()=>{
+  if(!items.length)return;
+  const saved=currentId?loadBills().find(b=>b.id===currentId):null;
+  const ts=saved?saved.ts:Date.now();
+  const lines=[];
+  if(cust.trim())lines.push("Name: "+cust.trim());
+  lines.push("Date: "+fmtDate(ts)+"  Time: "+fmtTime(ts),"----------------");
+  items.forEach((r,i)=>lines.push(`${i+1}. ${r.item}: ₹${r.price}`));
+  lines.push("----------------",`Total (${items.length} ${items.length===1?"item":"items"}): ₹${sum().toLocaleString("en-IN")}`);
+  try{
+    await navigator.clipboard.writeText(lines.join("\n"));
+    const o=$("copyBtn").textContent;$("copyBtn").textContent="✓ Copied";setTimeout(()=>$("copyBtn").textContent=o,1500);
+  }catch{alert(lines.join("\n"))}
+};
+
+function resetBill(){
+  items=[];lastSerial=0;cust="";currentId=null;dirty=false;
+  $("custIn").value="";
+  $("previewBox").style.display="none";$("previewImg").src="";$("previewImg").classList.remove("big");
+  $("serialAlert").style.display=$("doubtAlert").style.display="none";
+  $("modelTag").textContent="";
+  render();
+}
+$("newBtn").onclick=()=>{
+  if(items.length&&dirty&&!confirm("This bill has unsaved changes. Start a new bill and discard them?"))return;
+  resetBill();
+};
+
+/* ---------- history ---------- */
+function shiftDay(n){
+  const [y,m,d]=($("hDate").value||dateKey(Date.now())).split("-").map(Number);
+  const dt=new Date(y,m-1,d+n);
+  $("hDate").value=dateKey(dt.getTime());
+  openId=null;renderHist();
+}
+$("dPrev").onclick=()=>shiftDay(-1);
+$("dNext").onclick=()=>shiftDay(1);
+$("dToday").onclick=()=>{$("hDate").value=dateKey(Date.now());openId=null;renderHist()};
+$("hDate").onchange=()=>{openId=null;renderHist()};
+
+function renderHist(){
+  const day=$("hDate").value||dateKey(Date.now());
+  const list=loadBills().filter(b=>dateKey(b.ts)===day).sort((a,b)=>b.ts-a.ts);
+  const tot=list.reduce((s,b)=>s+(b.total||0),0);
+  $("sCnt").textContent=list.length+(list.length===1?" bill":" bills");
+  $("sTot").textContent=fmt(tot);
+  const box=$("hList");
+  if(!list.length){box.innerHTML='<div class="card empty">No bills saved on this date.</div>';return}
+  box.innerHTML=list.map(b=>{
+    const lines=b.items.map((r,i)=>`<div class="ln"><span>${i+1}. ${esc(r.item)}</span><b>₹ ${r.price.toLocaleString("en-IN")}</b></div>`).join("");
+    return `<div class="bill${openId===b.id?" open":""}" data-id="${b.id}">
+      <div class="bh" data-act="toggle"><div class="l"><div class="t1">#${b.no} · ${fmtTime(b.ts)}</div><div class="t2">${b.name?esc(b.name)+" · ":""}${b.items.length} ${b.items.length===1?"item":"items"}</div></div><div class="amt">₹ ${b.total.toLocaleString("en-IN")}</div></div>
+      <div class="bx">${lines}
+        <div class="ln" style="border-top:1px solid var(--bd);margin-top:4px;padding-top:6px"><b>Total</b><b>₹ ${b.total.toLocaleString("en-IN")}</b></div>
+        <div class="bact"><button class="btn bo" data-act="print" type="button">🖨️ Print</button><button class="btn bs" data-act="edit" type="button">✏️ Edit</button><button class="btn bd2" data-act="del" type="button">🗑️ Delete</button></div>
+      </div></div>`;
+  }).join("");
+}
+
+$("hList").onclick=e=>{
+  const actEl=e.target.closest("[data-act]");if(!actEl)return;
+  const card=actEl.closest(".bill");if(!card)return;
+  const id=card.dataset.id,act=actEl.dataset.act;
+  const bills=loadBills(),b=bills.find(x=>x.id===id);if(!b)return;
+  if(act==="toggle"){openId=openId===id?null:id;renderHist()}
+  else if(act==="print"){printBill(b)}
+  else if(act==="edit"){
+    if(items.length&&dirty&&!confirm("The bill on the billing screen has unsaved changes. Replace it with this bill?"))return;
+    items=b.items.map(r=>({item:r.item,price:r.price,doubt:false,note:""}));
+    cust=b.name||"";$("custIn").value=cust;currentId=b.id;lastSerial=0;dirty=false;
+    $("previewBox").style.display="none";$("modelTag").textContent="";
+    render();showView("main");toast("Editing bill #"+b.no+" — tap Save to update");
+  }
+  else if(act==="del"){
+    if(!confirm("Delete bill #"+b.no+" (₹ "+b.total.toLocaleString("en-IN")+")? This cannot be undone."))return;
+    saveBills(bills.filter(x=>x.id!==id));
+    if(currentId===id)currentId=null;
+    openId=null;renderHist();toast("Bill deleted");
+  }
+};
+
+$("hDate").value=dateKey(Date.now());
+render();
+</script>
+</body>
+</html>
