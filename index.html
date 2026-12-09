@@ -327,7 +327,7 @@ function render(){
       ok.onclick=()=>{items[i].doubt=false;render()};
       b.appendChild(ok);det.appendChild(b);
     }
-    const pr=document.createElement("input");pr.type="number";pr.step="1";pr.min="0";pr.inputMode="numeric";pr.className="pr";pr.value=row.price;
+    const pr=document.createElement("input");pr.type="number";pr.step="1";pr.min="0";pr.inputMode="numeric";pr.className="pr";pr.placeholder="0";pr.value=row.price?row.price:"";
     pr.oninput=e=>{items[i].price=parseInt(e.target.value,10)||0;dirty=true;totals()};
     const del=document.createElement("button");del.type="button";del.className="del";del.textContent="✕";del.title="Remove";
     del.onclick=()=>{items.splice(i,1);dirty=true;render()};
@@ -350,7 +350,7 @@ function totals(){
   else da.style.display="none";
 }
 
-$("addBtn").onclick=()=>{items.push({item:`Item ${items.length+1}`,price:0,doubt:false});dirty=true;render()};
+$("addBtn").onclick=()=>{items.push({item:`Item ${items.length+1}`,price:0,doubt:false});dirty=true;render();const ps=document.querySelectorAll("#list .pr");const last=ps[ps.length-1];if(last){last.scrollIntoView({block:"center"});last.focus()}};
 
 /* ---------- save / print / copy ---------- */
 function saveCurrent(){
