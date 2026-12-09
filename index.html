@@ -93,6 +93,10 @@ body.hist .bar{display:none}
   #printArea .tot{display:flex;justify-content:space-between;font-size:1.15rem;font-weight:800;border-top:1.5px solid #000;border-bottom:1.5px solid #000;padding:6px 3px;margin-top:6px}
   #printArea .ty{text-align:center;font-size:.8rem;margin-top:12px}
 }
+textarea{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.85rem;outline:none;background:#fff;font-family:ui-monospace,Menlo,monospace;-webkit-text-security:disc;resize:vertical;margin-top:6px}
+textarea:focus,select:focus{border-color:var(--p)}
+select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.9rem;background:#fff;margin-top:6px}
+.kc{font-size:.78rem;font-weight:700;color:var(--p);margin-top:4px}
 </style>
 </head>
 <body>
@@ -104,9 +108,17 @@ body.hist .bar{display:none}
 <div class="wrap" id="mainView">
   <div class="card" id="apiPanel">
     <b>⚙️ Settings</b>
-    <label class="lbl" for="keyInput">🔑 Google Gemini API Key</label>
-    <div class="hint">Stored only in this phone's browser.</div>
-    <input type="password" id="keyInput" placeholder="Paste your AIzaSy... key here" style="margin-top:6px">
+    <label class="lbl" for="keyInput">🔑 Google Gemini API Keys (one per line)</label>
+    <div class="hint">Add as many as you like. Stored only in this phone's browser.</div>
+    <textarea id="keyInput" rows="4" placeholder="AIzaSy...&#10;AIzaSy...&#10;AIzaSy..." autocomplete="off" spellcheck="false"></textarea>
+    <div class="kc" id="gCount"></div>
+    <label class="lbl" for="groqInput">⚡ Groq API Key(s) — backup (one per line)</label>
+    <textarea id="groqInput" rows="2" placeholder="gsk_..." autocomplete="off" spellcheck="false"></textarea>
+    <div class="kc" id="qCount"></div>
+    <label class="lbl" for="modeSel">Reading mode</label>
+    <select id="modeSel"><option value="auto">Auto: Gemini Keys First → Groq Backup</option><option value="groq">Groq Only (Fastest)</option></select>
+    <div class="kc" id="poolStatus" style="color:var(--muted)"></div>
+    <button class="btn bs" id="resetBtn" type="button" style="width:100%;margin-top:6px;padding:9px">🔄 Reset Key Status</button>
     <label class="lbl" for="shopInput">🏪 Shop name (printed on the bill)</label>
     <input type="text" id="shopInput" placeholder="e.g. Sharma General Store" style="margin-top:6px">
     <div class="row"><button class="btn bp" id="saveBtn" type="button" style="width:100%">Save settings</button></div>
@@ -177,7 +189,10 @@ body.hist .bar{display:none}
 
 <script>
 const KEY="grocery_gemini_api_key",BK="grocery_bills_v1",CK="grocery_bill_counter",SK="grocery_shop_name";
-const MODELS=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-flash-latest"];
+const GK="grocery_gemini_keys",QK="grocery_groq_keys",MK="grocery_mode",CDK="grocery_cooldown",LK="grocery_last_key";
+const GEMINI_MODELS=["gemini-3.8-flash","gemini-3.6-flash"];
+const GROQ_MODELS=["qwen/qwen3.8-27b"];
+const COOL=60*60*1000,YEAR=365*24*60*60*1000;
 let items=[],lastSerial=0,cust="",currentId=null,dirty=false,openId=null;
 const $=id=>document.getElementById(id);
 const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch{return false}}};
@@ -194,15 +209,38 @@ const fmtTime=ts=>new Date(ts).toLocaleTimeString("en-IN",{hour:"2-digit",minute
 function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",1800)}
 
 /* ---------- settings ---------- */
-if(store.get()){$("keyInput").value=store.get();$("keyStatus").textContent="✓ Key saved"}else $("apiPanel").classList.add("open");
+const parseKeys=t=>[...new Set(String(t||"").split(/[\s,]+/).map(x=>x.trim()).filter(Boolean))];
+const getKeys=k=>parseKeys(ls.get(k));
+const cdLoad=()=>{try{const o=JSON.parse(ls.get(CDK)||"{}"),n=Date.now();for(const k in o)if(o[k]<n)delete o[k];return o}catch{return{}}};
+const cdSet=(id,ms)=>{const o=cdLoad();o[id]=Date.now()+ms;ls.set(CDK,JSON.stringify(o))};
+if(!ls.get(GK)&&ls.get(KEY))ls.set(GK,ls.get(KEY));
+$("keyInput").value=getKeys(GK).join("\n");$("groqInput").value=getKeys(QK).join("\n");$("modeSel").value=ls.get(MK)||"auto";
 $("shopInput").value=ls.get(SK)||"";
-$("keyBtn").onclick=()=>{showView("main");$("apiPanel").classList.toggle("open")};
+function counts(){
+  const g=parseKeys($("keyInput").value).length,q=parseKeys($("groqInput").value).length;
+  const gs=getKeys(GK).length,qs=getKeys(QK).length;
+  $("gCount").textContent=g+" Gemini key"+(g===1?"":"s")+(g===gs?" saved":" (not saved yet)");
+  $("qCount").textContent=q+" Groq key"+(q===1?"":"s")+(q===qs?" saved":" (not saved yet)");
+}
+function pool(){
+  const cd=cdLoad(),gk=getKeys(GK),qk=getKeys(QK);
+  const cool=(ks,ms,pre)=>ks.filter(k=>cd["inv|"+k.slice(-8)]||ms.every(m=>cd["m|"+m]||cd[pre+"|"+k.slice(-8)+"|"+m])).length;
+  const gc=cool(gk,GEMINI_MODELS,"g"),qc=cool(qk,GROQ_MODELS,"q");
+  $("poolStatus").textContent=`Gemini — Active: ${gk.length-gc} | Cooldown: ${gc}   •   Groq — Active: ${qk.length-qc} | Cooldown: ${qc}`;
+}
+$("keyInput").oninput=$("groqInput").oninput=counts;
+counts();pool();
+if(!getKeys(GK).length&&!getKeys(QK).length)$("apiPanel").classList.add("open");
+$("keyBtn").onclick=()=>{showView("main");$("apiPanel").classList.toggle("open");pool()};
+$("resetBtn").onclick=()=>{ls.set(CDK,"{}");pool();toast("Key status reset")};
 $("saveBtn").onclick=()=>{
-  const v=$("keyInput").value.trim();
-  if(v)store.set(v);
+  ls.set(GK,parseKeys($("keyInput").value).join("\n"));
+  ls.set(QK,parseKeys($("groqInput").value).join("\n"));
+  ls.set(MK,$("modeSel").value);ls.set(LK,"0");
   ls.set(SK,$("shopInput").value.trim());
-  $("keyStatus").textContent="✓ Settings saved";
-  setTimeout(()=>{if(store.get())$("apiPanel").classList.remove("open")},700);
+  $("keyInput").value=getKeys(GK).join("\n");$("groqInput").value=getKeys(QK).join("\n");
+  counts();pool();$("keyStatus").textContent="✓ Settings saved";
+  setTimeout(()=>{if(getKeys(GK).length||getKeys(QK).length)$("apiPanel").classList.remove("open")},700);
 };
 
 /* ---------- views ---------- */
@@ -242,19 +280,18 @@ function compress(file,max=1400,q=.82){
 
 async function pick(file){
   if(!file)return;
-  const key=store.get();
-  if(!key){$("apiPanel").classList.add("open");alert("Please save your Gemini API key first.");return}
+  if(!getKeys(GK).length&&!getKeys(QK).length){$("apiPanel").classList.add("open");alert("Please add at least one API key in Settings first.");return}
   if(items.length&&dirty&&!confirm("Reading a new photo will replace the items on screen (unsaved changes will be lost). Continue?")){$("camIn").value="";$("galIn").value="";return}
   try{
     $("loader").style.display="block";$("serialAlert").style.display=$("doubtAlert").style.display="none";
     const {dataUrl,base64}=await compress(file);
     $("previewImg").classList.remove("big");$("previewImg").src=dataUrl;$("previewBox").style.display="block";
-    await analyze(key,base64);
+    await analyze(base64)
   }catch(err){alert("Error: "+(err.message||"Could not process the photo."))}
-  finally{$("loader").style.display="none";$("camIn").value="";$("galIn").value=""}
+  finally{pool();$("loader").style.display="none";$("camIn").value="";$("galIn").value=""}
 }
 
-async function analyze(key,b64){
+async function analyze(b64){
   const prompt=`You are an experienced Indian grocery-store accountant. Read this handwritten grocery slip (Hindi/Devanagari, Hinglish or English) and extract only the billable prices:
 1. Write each 'item' name in clear English, including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
 2. If the slip has only numbers (no names), or no ₹/Rs symbol, extract the price of every line and name the unnamed lines 'Item 1', 'Item 2', and so on.
@@ -276,31 +313,60 @@ async function analyze(key,b64){
       required:["last_serial_no","items"]}}
   };
   let lastErr="API request failed.";
-  for(const model of MODELS){
-    try{
-      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-      const data=await r.json();
-      if(!r.ok){
-        lastErr=data?.error?.message||lastErr;
-        if(r.status===400&&/api key/i.test(lastErr))throw new Error("Invalid API key. Please check it.");
-        continue;
+  const t0=performance.now(),mode=ls.get(MK)||"auto",gk=getKeys(GK),qk=getKeys(QK);
+  const parse=t=>JSON.parse(String(t).replace(/<think>[\s\S]*?<\/think>/g,"").replace(/```json|```/g,"").trim());
+  const done=(p,label)=>{
+    lastSerial=Number(p.last_serial_no)||0;
+    items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||""}));
+    currentId=null;dirty=true;
+    $("modelTag").textContent=`Read by: ${label} in ${((performance.now()-t0)/1000).toFixed(1)}s`;
+    render();
+  };
+  const fail=(r,msg,id,key,model)=>{
+    if(r.status===400&&/api key/i.test(msg)||r.status===401)cdSet("inv|"+key.slice(-8),YEAR);
+    else if(r.status===429||r.status===503)cdSet(id,COOL);
+    else if(r.status===404||r.status===400||r.status===403)cdSet("m|"+model,COOL);
+  };
+  if(mode==="auto"&&gk.length){
+    const start=(parseInt(ls.get(LK),10)||0)%gk.length;
+    for(const model of GEMINI_MODELS){
+      for(let n=0;n<gk.length;n++){
+        const i=(start+n)%gk.length,key=gk[i],id=`g|${key.slice(-8)}|${model}`,cd=cdLoad();
+        if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
+        try{
+          const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+            {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+          const data=await r.json().catch(()=>({}));
+          if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
+          const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if(!txt)continue;
+          const p=parse(txt);
+          ls.set(LK,String(i));
+          return done(p,`Gemini Key #${i+1} (${model})`);
+        }catch(err){lastErr=err.message||lastErr}
       }
-      const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if(!txt)continue;
-      const p=JSON.parse(txt.replace(/```json|```/g,"").trim());
-      lastSerial=Number(p.last_serial_no)||0;
-      items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||""}));
-      currentId=null;dirty=true;
-      $("modelTag").textContent="Model used: "+model;
-      render();
-      return;
-    }catch(err){
-      if(/Invalid API key/.test(err.message))throw err;
-      lastErr=err.message||lastErr;
     }
   }
-  throw new Error(lastErr);
+  const gprompt=prompt+'\nReturn ONLY a JSON object exactly like {"last_serial_no":0,"items":[{"item":"Sugar (2kg)","price":90,"doubt":false,"doubt_note":""}]}';
+  for(const model of GROQ_MODELS){
+    for(let i=0;i<qk.length;i++){
+      const key=qk[i],id=`q|${key.slice(-8)}|${model}`,cd=cdLoad();
+      if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
+      try{
+        const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",
+          headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
+          body:JSON.stringify({model,temperature:.1,response_format:{type:"json_object"},
+            messages:[{role:"user",content:[{type:"text",text:gprompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]}]})});
+        const data=await r.json().catch(()=>({}));
+        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
+        const txt=data?.choices?.[0]?.message?.content;
+        if(!txt)continue;
+        const p=parse(txt);
+        return done(p,`Groq${qk.length>1?" Key #"+(i+1):""} (${model.split("/").pop()})`);
+      }catch(err){lastErr=err.message||lastErr}
+    }
+  }
+  throw new Error(lastErr==="API request failed."?"No working API key right now. Check Settings or tap Reset Key Status.":lastErr);
 }
 
 /* ---------- current bill ---------- */
