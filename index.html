@@ -203,7 +203,8 @@ const GROQ_MODELS=["qwen/qwen3.8-27b"];
 const COOL=60*60*1000,YEAR=365*24*60*60*1000;
 let items=[],lastSerial=0,cust="",currentId=null,dirty=false,openId=null;
 const $=id=>document.getElementById(id);
-const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch{return false}}};
+const mem={};
+const ls={get(k){try{const v=localStorage.getItem(k);if(v!==null)return v}catch{}return k in mem?mem[k]:null},set(k,v){mem[k]=v;try{localStorage.setItem(k,v);return localStorage.getItem(k)===v}catch{return false}}};
 const store={get:()=>ls.get(KEY),set:v=>ls.set(KEY,v)};
 const loadBills=()=>{try{const a=JSON.parse(ls.get(BK)||"[]");return Array.isArray(a)?a:[]}catch{return[]}};
 const saveBills=a=>ls.set(BK,JSON.stringify(a));
@@ -245,7 +246,6 @@ function keyState(k,pre){
   if(!k)return["⬜ Empty","#6b7280"];
   const kind=classify(k);
   if(kind&&kind!==pre)return["⚠️ Wrong section — will move to the right one on Save","#b45309"];
-  if(!kind)return["⚠️ Key not recognised — please check","#b45309"];
   if(cd["inv|"+s])return["❌ Invalid key","#991b1b"];
   if(ms.every(m=>cd["m|"+m]||cd[pre+"|"+s+"|"+m]))return["⏳ Cooling down","#854d0e"];
   return["✅ Active","#047857"];
@@ -310,12 +310,20 @@ $("saveBtn").onclick=()=>{
   const gOut=[],qOut=[];
   readKeys("gList").forEach(k=>(classify(k)==="q"?qOut:gOut).push(k));
   readKeys("qList").forEach(k=>(classify(k)==="g"?gOut:qOut).push(k));
-  ls.set(GK,parseKeys(gOut.join("\n")).join("\n"));
-  ls.set(QK,parseKeys(qOut.join("\n")).join("\n"));
-  ls.set(MK,$("modeSel").value);ls.set(LK,"0");
-  ls.set(SK,$("shopInput").value.trim());
+  let okAll=true;
+  okAll=ls.set(GK,parseKeys(gOut.join("\n")).join("\n"))&&okAll;
+  okAll=ls.set(QK,parseKeys(qOut.join("\n")).join("\n"))&&okAll;
+  okAll=ls.set(MK,$("modeSel").value)&&okAll;ls.set(LK,"0");
+  okAll=ls.set(SK,$("shopInput").value.trim())&&okAll;
   fillBoxes("gList",getKeys(GK));fillBoxes("qList",getKeys(QK));
-  counts();pool();$("keyStatus").textContent="✓ Settings saved";
+  counts();pool();
+  const ks=$("keyStatus");
+  if(!okAll){
+    ks.style.color="#991b1b";
+    ks.textContent="⚠️ Saved for this session only. This browser is blocking storage, so the keys will be lost when you close the page. Open the link in normal Chrome (not Incognito, and not inside WhatsApp or another app) and save again.";
+    return;
+  }
+  ks.style.color="";ks.textContent="✓ Settings saved";
   setTimeout(()=>{if(getKeys(GK).length||getKeys(QK).length)$("apiPanel").classList.remove("open")},700);
 };
 
