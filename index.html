@@ -43,7 +43,7 @@ input:focus{border-color:var(--p)}
 .det{display:flex;flex-direction:column;gap:3px;min-width:0}
 .nm{border:1px solid transparent!important;background:transparent;font-weight:600;padding:4px 6px!important}
 .nm:focus{background:#fff;border-color:#d1d5db!important}
-.badge{display:flex;align-items:center;gap:6px;font-size:.78rem;color:#854d0e;font-weight:700;padding-left:6px}
+.badge{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:.78rem;color:#854d0e;font-weight:700;padding-left:6px}
 .ok{background:#eab308;color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:.75rem;font-weight:700}
 .pr{text-align:right;font-weight:700;font-size:1.05rem;padding:8px!important}
 .del{background:none;border:none;color:#dc2626;font-size:1.15rem;font-weight:700;padding:4px}
@@ -96,6 +96,7 @@ body.hist .bar{display:none}
 textarea{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.85rem;outline:none;background:#fff;font-family:ui-monospace,Menlo,monospace;-webkit-text-security:disc;resize:vertical;margin-top:6px}
 textarea:focus,select:focus{border-color:var(--p)}
 select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:.9rem;background:#fff;margin-top:6px}
+.blu{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd}
 .kc{font-size:.78rem;font-weight:700;color:var(--p);margin-top:4px}
 .kbox{border:1.5px solid var(--bd);border-radius:10px;padding:8px 10px;margin-top:8px;background:#f9fafb}
 .ktop{display:flex;justify-content:space-between;align-items:center;font-size:.8rem;margin-bottom:6px;gap:6px}
@@ -143,9 +144,10 @@ select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;f
     <div id="previewBox"><img id="previewImg" alt="Photo of the slip"><div class="hint">Tap the photo to zoom. Photos are never saved — only the bill amounts are.</div></div>
   </div>
 
-  <div class="card" id="loader"><div class="spin"></div>Reading the slip and calculating...</div>
+  <div class="card" id="loader"><div class="spin"></div><span id="loadTxt">Reading the slip and calculating...</span></div>
   <div class="alert red" id="serialAlert"></div>
   <div class="alert yel" id="doubtAlert"></div>
+  <div class="alert blu" id="verifyAlert"></div>
 
   <div class="card" id="result">
     <label class="lbl" for="custIn" style="margin-top:0">👤 Customer name (optional, shown on the bill)</label>
@@ -154,6 +156,7 @@ select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;f
     <div id="list"></div>
     <div class="hint" id="modelTag" style="margin-top:8px"></div>
     <button class="btn bs" id="addBtn" type="button" style="width:100%;margin-top:8px">+ Add item manually</button>
+    <button class="btn bo" id="rereadBtn" type="button" style="width:100%;margin-top:8px;display:none">🔍 Re-read carefully (slower)</button>
   </div>
 </div>
 
@@ -198,7 +201,7 @@ select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;f
 <script>
 const KEY="grocery_gemini_api_key",BK="grocery_bills_v1",CK="grocery_bill_counter",SK="grocery_shop_name";
 const GK="grocery_gemini_keys",QK="grocery_groq_keys",MK="grocery_mode",CDK="grocery_cooldown",LK="grocery_last_key";
-const GEMINI_MODELS=["gemini-3.8-flash","gemini-3.6-flash"];
+const GEMINI_MODELS=["gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"];
 const GROQ_MODELS=["qwen/qwen3.8-27b"];
 const COOL=60*60*1000,YEAR=365*24*60*60*1000;
 let items=[],lastSerial=0,cust="",currentId=null,dirty=false,openId=null;
@@ -367,77 +370,107 @@ async function pick(file){
   if(!getKeys(GK).length&&!getKeys(QK).length){$("apiPanel").classList.add("open");alert("Please add at least one API key in Settings first.");return}
   if(items.length&&dirty&&!confirm("Reading a new photo will replace the items on screen (unsaved changes will be lost). Continue?")){$("camIn").value="";$("galIn").value="";return}
   try{
+    scanId++;vId++;lastB64=null;tkVer.stop();$("verifyAlert").style.display="none";$("rereadBtn").disabled=false;
     $("loader").style.display="block";$("serialAlert").style.display=$("doubtAlert").style.display="none";
+    tkMain.start();tkMain.set("Compressing photo...");
     const {dataUrl,base64}=await compress(file);
     $("previewImg").classList.remove("big");$("previewImg").src=dataUrl;$("previewBox").style.display="block";
-    await analyze(base64)
+    await analyze(base64);
+    verify(false);
   }catch(err){alert("Error: "+(err.message||"Could not process the photo."))}
-  finally{pool();$("loader").style.display="none";$("camIn").value="";$("galIn").value=""}
+  finally{tkMain.stop();pool();$("loader").style.display="none";$("camIn").value="";$("galIn").value=""}
 }
 
-async function analyze(b64){
-  const prompt=`You are an experienced Indian grocery-store accountant. Read this handwritten grocery slip (Hindi/Devanagari, Hinglish or English) and extract only the billable prices:
-1. Write each 'item' name in clear English, including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
+/* ---------- reading engine ---------- */
+const TIMEOUT=25000,DOUBT_LIMIT=5;
+let lastB64=null,firstModel=null,scanId=0,vId=0,rowsVer=0;
+const noThink={};
+function makeTicker(id){
+  let base="",t0=0,h=null;
+  const paint=()=>{$(id).textContent=base+" "+Math.round((performance.now()-t0)/1000)+"s"};
+  return{set(m){base=m;paint()},start(){t0=performance.now();clearInterval(h);h=setInterval(paint,500)},stop(){clearInterval(h)}};
+}
+const tkMain=makeTicker("loadTxt"),tkVer=makeTicker("verifyAlert");
+const PROMPT=`You are an experienced Indian grocery-store accountant. Read this handwritten grocery slip (Hindi/Devanagari, Hinglish or English) and extract only the billable prices:
+1. Write each 'item' name in clear, short English (1-3 words) including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
 2. If the slip has only numbers (no names), or no ₹/Rs symbol, extract the price of every line and name the unnamed lines 'Item 1', 'Item 2', and so on.
 3. If a line has both a quantity and a price without units (for example '5 biscuit 25' or 'jeera 100 45'), treat only the right-most number at the end of the line as the 'price' and keep the quantity in the 'item'.
 4. Never include: the date written at the top (such as 9/12/26), phone numbers, serial numbers (1, 2, 3...), or any total/balance already written at the bottom.
 5. If an old price is struck out and a new one is written, take the new price and set doubt=true. If any digit is blurry, scribbled, overwritten or unclear (such as 1 vs 7, 3 vs 8, 0 vs 6, 4 vs 9, 5 vs 6, 2 vs 7), set doubt=true, otherwise false. When doubt=true, explain in doubt_note which digit looks like which (for example '7 or 1', '4 or 9') and in which price.
 6. All prices are in whole rupees only (integers) with no decimals or paise. Do not treat dots, dashes or symbols (such as 25/-, 25.-, 25=) as part of the number; take just 25.
-7. If the slip has serial numbers, give the last serial number in last_serial_no, otherwise 0.`;
-  const body={
-    contents:[{parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],
-    generationConfig:{temperature:.1,responseMimeType:"application/json",responseSchema:{type:"OBJECT",properties:{
-      last_serial_no:{type:"INTEGER",description:"Last serial number written on the slip, otherwise 0"},
-      items:{type:"ARRAY",items:{type:"OBJECT",properties:{
-        item:{type:"STRING",description:"English item name (with quantity), or 'Item 1', 'Item 2'"},
-        price:{type:"INTEGER",description:"Only the final price of that line, in whole rupees (no decimals)"},
-        doubt:{type:"BOOLEAN",description:"true if a digit is blurry/struck out/unclear"},
-        doubt_note:{type:"STRING",description:"Short reason if doubt is true, such as '7 or 1'; otherwise empty"}},
-        required:["item","price","doubt"]}}},
-      required:["last_serial_no","items"]}}
+7. If the slip has serial numbers, give the last serial number in last_serial_no, otherwise 0.
+8. doubt_note must be an empty string "" whenever doubt is false.`;
+const SCHEMA={type:"OBJECT",properties:{
+  last_serial_no:{type:"INTEGER",description:"Last serial number written on the slip, otherwise 0"},
+  items:{type:"ARRAY",items:{type:"OBJECT",properties:{
+    item:{type:"STRING",description:"Short English item name (with quantity), or 'Item 1', 'Item 2'"},
+    price:{type:"INTEGER",description:"Only the final price of that line, in whole rupees (no decimals)"},
+    doubt:{type:"BOOLEAN",description:"true if a digit is blurry/struck out/unclear"},
+    doubt_note:{type:"STRING",description:"Short reason if doubt is true, such as '7 or 1'; otherwise empty string"}},
+    required:["item","price","doubt"]}}},
+  required:["last_serial_no","items"]};
+const parse=t=>JSON.parse(String(t).replace(/<think>[\s\S]*?<\/think>/g,"").replace(/```json|```/g,"").trim());
+const fail=(r,msg,id,key,model)=>{
+  if(r.status===400&&/api key/i.test(msg)||r.status===401)cdSet("inv|"+key.slice(-8),YEAR);
+  else if(r.status===429||r.status===503)cdSet(id,COOL);
+  else if(r.status===404||r.status===400||r.status===403)cdSet("m|"+model,COOL);
+};
+function makeBody(b64,lv){
+  const gc={responseMimeType:"application/json",responseSchema:SCHEMA};
+  if(lv)gc.thinkingConfig={thinkingLevel:lv};else gc.temperature=.1;
+  return{contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:gc};
+}
+async function gemCall(model,key,b64,level){
+  const call=async lv=>{
+    const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),TIMEOUT);
+    try{
+      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(makeBody(b64,lv)),signal:ac.signal});
+      const data=await r.json().catch(()=>({}));
+      return{r,data};
+    }finally{clearTimeout(tm)}
   };
-  let lastErr="API request failed.";
-  const t0=performance.now(),mode=ls.get(MK)||"auto",gk=getKeys(GK),qk=getKeys(QK);
-  const parse=t=>JSON.parse(String(t).replace(/<think>[\s\S]*?<\/think>/g,"").replace(/```json|```/g,"").trim());
-  const done=(p,label)=>{
-    lastSerial=Number(p.last_serial_no)||0;
-    items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||""}));
-    currentId=null;dirty=true;
-    $("modelTag").textContent=`Read by: ${label} in ${((performance.now()-t0)/1000).toFixed(1)}s`;
-    render();
-  };
-  const fail=(r,msg,id,key,model)=>{
-    if(r.status===400&&/api key/i.test(msg)||r.status===401)cdSet("inv|"+key.slice(-8),YEAR);
-    else if(r.status===429||r.status===503)cdSet(id,COOL);
-    else if(r.status===404||r.status===400||r.status===403)cdSet("m|"+model,COOL);
-  };
-  if(mode==="auto"&&gk.length){
-    const start=(parseInt(ls.get(LK),10)||0)%gk.length;
-    for(const model of GEMINI_MODELS){
-      for(let n=0;n<gk.length;n++){
-        const i=(start+n)%gk.length,key=gk[i],id=`g|${key.slice(-8)}|${model}`,cd=cdLoad();
-        if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
-        try{
-          const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-            {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-          const data=await r.json().catch(()=>({}));
-          if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
-          const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if(!txt)continue;
-          const p=parse(txt);
-          ls.set(LK,String(i));
-          return done(p,`Gemini Key #${i+1} (${model})`);
-        }catch(err){lastErr=err.message||lastErr}
+  const lv=noThink[model]?null:level;
+  let res=await call(lv);
+  if(!res.r.ok&&lv&&res.r.status===400&&/think/i.test(res.data?.error?.message||"")){noThink[model]=true;res=await call(null)}
+  return res;
+}
+async function runGemini(b64,models,level,status,sticky){
+  const gk=getKeys(GK);let lastErr="";
+  if(!gk.length)return{err:"No Gemini key."};
+  const start=(parseInt(ls.get(LK),10)||0)%gk.length;
+  for(const model of models){
+    for(let n=0;n<gk.length;n++){
+      const i=(start+n)%gk.length,key=gk[i],id=`g|${key.slice(-8)}|${model}`,cd=cdLoad();
+      if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
+      status(`Sending to Gemini Key #${i+1} (${model})...`);
+      try{
+        const{r,data}=await gemCall(model,key,b64,level);
+        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
+        const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if(!txt)continue;
+        const p=parse(txt);
+        if(sticky)ls.set(LK,String(i));
+        return{p,label:`Gemini Key #${i+1} (${model})`,model};
+      }catch(err){
+        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet(id,2*60*1000)}
+        else lastErr=(err&&err.message)||lastErr;
       }
     }
   }
-  const gprompt=prompt+'\nReturn ONLY a JSON object exactly like {"last_serial_no":0,"items":[{"item":"Sugar (2kg)","price":90,"doubt":false,"doubt_note":""}]}';
+  return{err:lastErr};
+}
+async function runGroq(b64,qk,status){
+  let lastErr="";
+  const gprompt=PROMPT+'\nReturn ONLY a JSON object exactly like {"last_serial_no":0,"items":[{"item":"Sugar 2kg","price":90,"doubt":false,"doubt_note":""}]}';
   for(const model of GROQ_MODELS){
     for(let i=0;i<qk.length;i++){
       const key=qk[i],id=`q|${key.slice(-8)}|${model}`,cd=cdLoad();
       if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
+      status(`Sending to Groq${qk.length>1?" Key #"+(i+1):""}...`);
+      const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),TIMEOUT);
       try{
-        const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",
+        const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",signal:ac.signal,
           headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
           body:JSON.stringify({model,temperature:.1,response_format:{type:"json_object"},
             messages:[{role:"user",content:[{type:"text",text:gprompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]}]})});
@@ -446,12 +479,68 @@ async function analyze(b64){
         const txt=data?.choices?.[0]?.message?.content;
         if(!txt)continue;
         const p=parse(txt);
-        return done(p,`Groq${qk.length>1?" Key #"+(i+1):""} (${model.split("/").pop()})`);
-      }catch(err){lastErr=err.message||lastErr}
+        return{p,label:`Groq${qk.length>1?" Key #"+(i+1):""} (${model.split("/").pop()})`};
+      }catch(err){
+        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet(id,2*60*1000)}
+        else lastErr=(err&&err.message)||lastErr;
+      }finally{clearTimeout(tm)}
     }
   }
-  throw new Error(lastErr==="API request failed."?"No working API key right now. Check Settings or tap Reset Key Status.":lastErr);
+  return{err:lastErr};
 }
+function done(p,label,model,t0,b64){
+  lastSerial=Number(p.last_serial_no)||0;
+  items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||"",touched:false,alt:null}));
+  currentId=null;dirty=true;firstModel=model||null;lastB64=b64;rowsVer++;
+  $("modelTag").textContent=`Read by: ${label} in ${((performance.now()-t0)/1000).toFixed(1)}s`;
+  render();
+}
+async function analyze(b64){
+  const t0=performance.now(),mode=ls.get(MK)||"auto",gk=getKeys(GK),qk=getKeys(QK);
+  let lastErr="API request failed.";
+  if(mode==="auto"&&gk.length){
+    const r=await runGemini(b64,GEMINI_MODELS,"low",m=>tkMain.set(m),true);
+    if(r.p)return done(r.p,r.label,r.model,t0,b64);
+    if(r.err)lastErr=r.err;
+  }
+  if(qk.length){
+    const r=await runGroq(b64,qk,m=>tkMain.set(m));
+    if(r.p)return done(r.p,r.label,null,t0,b64);
+    if(r.err)lastErr=r.err;
+  }
+  throw new Error(lastErr==="API request failed."||!lastErr?"No working API key right now. Check Settings or tap Reset Key Status.":lastErr);
+}
+
+/* ---------- background double-check ---------- */
+async function verify(force){
+  if(!lastB64)return;
+  if(!getKeys(GK).length){if(force)toast("Add a Gemini key to double-check");return}
+  if(!force&&items.filter(r=>r.doubt).length<DOUBT_LIMIT)return;
+  const my=++vId,sid=scanId,ver=rowsVer,b64=lastB64,va=$("verifyAlert"),btn=$("rereadBtn");
+  va.className="alert blu";va.style.display="block";btn.disabled=true;
+  tkVer.start();tkVer.set("🔍 Double-checking in background…");
+  const models=GEMINI_MODELS.filter(m=>m!==firstModel).concat(firstModel?[firstModel]:[]);
+  let res;
+  try{res=await runGemini(b64,models,"medium",m=>tkVer.set("🔍 Double-checking — "+m),false)}catch(e){res={err:e.message}}
+  if(my!==vId||sid!==scanId)return;
+  tkVer.stop();btn.disabled=false;
+  if(!res.p){va.textContent="⚠️ Double-check could not run"+(res.err?" ("+res.err+")":"")+". Please compare with the photo.";return}
+  const list=res.p.items||[];
+  if(ver!==rowsVer||list.length!==items.length){
+    va.textContent=`⚠️ The 2nd read found ${list.length} lines but the bill has ${items.length}, so nothing was changed. Please compare with the photo.`;return;
+  }
+  let cleared=0,diff=0;
+  list.forEach((x,i)=>{
+    const r=items[i],np=Math.round(Number(x.price))||0;
+    if(r.touched)return;
+    if(np===r.price){if(r.doubt){r.doubt=false;r.note="";cleared++}r.alt=null}
+    else{r.alt=np;if(!r.doubt){r.doubt=true;r.note="models disagree"}diff++}
+  });
+  va.textContent=`✓ Double-check done (${res.label}): ${cleared} cleared, ${diff} differ`+(diff?' — tap "2nd read" on those rows to use the other value.':".");
+  $("modelTag").textContent+=` • Checked by: ${res.label}`;
+  render();
+}
+$("rereadBtn").onclick=()=>verify(true);
 
 /* ---------- current bill ---------- */
 $("custIn").oninput=e=>{cust=e.target.value;dirty=true};
@@ -474,15 +563,23 @@ function render(){
       const b=document.createElement("div");b.className="badge";
       const sp=document.createElement("span");sp.textContent="⚠️ Check digit"+(row.note?": "+row.note:"");b.appendChild(sp);
       const ok=document.createElement("button");ok.type="button";ok.className="ok";ok.textContent="✓ OK";
-      ok.onclick=()=>{items[i].doubt=false;render()};
-      b.appendChild(ok);det.appendChild(b);
+      ok.onclick=()=>{items[i].doubt=false;items[i].touched=true;render()};
+      b.appendChild(ok);
+      if(row.alt!=null){
+        const u=document.createElement("button");u.type="button";u.className="ok";u.style.background="#2563eb";
+        u.textContent="2nd read: ₹"+row.alt+" — Use";
+        u.onclick=()=>{items[i].price=row.alt;items[i].doubt=false;items[i].alt=null;items[i].touched=true;dirty=true;render()};
+        b.appendChild(u);
+      }
+      det.appendChild(b);
     }
     const pr=document.createElement("input");pr.type="number";pr.step="1";pr.min="0";pr.inputMode="numeric";pr.className="pr";pr.placeholder="0";pr.value=row.price?row.price:"";
-    pr.oninput=e=>{items[i].price=parseInt(e.target.value,10)||0;dirty=true;totals()};
+    pr.oninput=e=>{items[i].price=parseInt(e.target.value,10)||0;items[i].touched=true;dirty=true;totals()};
     const del=document.createElement("button");del.type="button";del.className="del";del.textContent="✕";del.title="Remove";
-    del.onclick=()=>{items.splice(i,1);dirty=true;render()};
+    del.onclick=()=>{items.splice(i,1);rowsVer++;dirty=true;render()};
     d.append(sn,det,pr,del);box.appendChild(d);
   });
+  $("rereadBtn").style.display=lastB64?"block":"none";
   totals();
 }
 
@@ -500,7 +597,7 @@ function totals(){
   else da.style.display="none";
 }
 
-$("addBtn").onclick=()=>{items.push({item:`Item ${items.length+1}`,price:0,doubt:false});dirty=true;render();const ps=document.querySelectorAll("#list .pr");const last=ps[ps.length-1];if(last){last.scrollIntoView({block:"center"});last.focus()}};
+$("addBtn").onclick=()=>{items.push({item:`Item ${items.length+1}`,price:0,doubt:false});rowsVer++;dirty=true;render();const ps=document.querySelectorAll("#list .pr");const last=ps[ps.length-1];if(last){last.scrollIntoView({block:"center"});last.focus()}};
 
 /* ---------- save / print / copy ---------- */
 function saveCurrent(){
@@ -694,6 +791,7 @@ $("copyBtn").onclick=async()=>{
 
 function resetBill(){
   items=[];lastSerial=0;cust="";currentId=null;dirty=false;
+  scanId++;vId++;lastB64=null;firstModel=null;rowsVer++;tkVer.stop();$("verifyAlert").style.display="none";$("rereadBtn").disabled=false;
   $("custIn").value="";
   $("previewBox").style.display="none";$("previewImg").src="";$("previewImg").classList.remove("big");
   $("serialAlert").style.display=$("doubtAlert").style.display="none";
@@ -748,6 +846,7 @@ $("hList").onclick=e=>{
     if(items.length&&dirty&&!confirm("The bill on the billing screen has unsaved changes. Replace it with this bill?"))return;
     items=b.items.map(r=>({item:r.item,price:r.price,doubt:false,note:""}));
     cust=b.name||"";$("custIn").value=cust;currentId=b.id;lastSerial=0;dirty=false;
+    scanId++;vId++;lastB64=null;firstModel=null;rowsVer++;tkVer.stop();$("verifyAlert").style.display="none";$("rereadBtn").disabled=false;
     $("previewBox").style.display="none";$("modelTag").textContent="";
     render();showView("main");toast("Editing bill #"+b.no+" — tap Save to update");
   }
