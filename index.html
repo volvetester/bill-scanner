@@ -225,7 +225,7 @@ const parseKeys=t=>[...new Set(String(t||"").split(/[\s,]+/).map(x=>x.trim()).fi
 const getKeys=k=>parseKeys(ls.get(k));
 const cdLoad=()=>{try{const o=JSON.parse(ls.get(CDK)||"{}"),n=Date.now();for(const k in o)if(o[k]<n)delete o[k];return o}catch{return{}}};
 const cdSet=(id,ms)=>{const o=cdLoad();o[id]=Date.now()+ms;ls.set(CDK,JSON.stringify(o))};
-if(!ls.get(GK)&&ls.get(KEY))ls.set(GK,ls.get(KEY));
+if(ls.get(KEY)){if(ls.get(GK)===null)ls.set(GK,ls.get(KEY));try{localStorage.removeItem(KEY)}catch{}delete mem[KEY]}
 $("modeSel").value=ls.get(MK)||"auto";
 $("shopInput").value=ls.get(SK)||"";
 function counts(){
