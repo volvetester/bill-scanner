@@ -433,7 +433,8 @@ async function gemCall(model,key,b64,level){
   };
   let res;
   for(let a=0;a<3;a++){
-    res=await call(noThink[model]?null:level,!noTemp[model]);
+    const lv=noThink[model]?null:level;
+    res=await call(lv,!lv);
     if(res.r.ok||res.r.status!==400)break;
     const msg=res.data?.error?.message||"";
     if(!noThink[model]&&level&&/think/i.test(msg))noThink[model]=true;
