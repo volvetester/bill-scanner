@@ -384,7 +384,7 @@ async function pick(file){
 /* ---------- reading engine ---------- */
 const TIMEOUT=25000,DOUBT_LIMIT=5;
 let lastB64=null,firstModel=null,scanId=0,vId=0,rowsVer=0;
-const noThink={};
+const noThink={},noTemp={};
 function makeTicker(id){
   let base="",t0=0,h=null;
   const paint=()=>{$(id).textContent=base+" "+Math.round((performance.now()-t0)/1000)+"s"};
@@ -392,7 +392,7 @@ function makeTicker(id){
 }
 const tkMain=makeTicker("loadTxt"),tkVer=makeTicker("verifyAlert");
 const PROMPT=`You are an experienced Indian grocery-store accountant. Read this handwritten grocery slip (Hindi/Devanagari, Hinglish or English) and extract only the billable prices:
-1. Write each 'item' name in clear, short English (1-3 words) including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
+1. Write each 'item' name in clear English, including quantity/weight (for example, 'चीनी 2kg 90' -> item 'Sugar (2kg)', price 90).
 2. If the slip has only numbers (no names), or no ₹/Rs symbol, extract the price of every line and name the unnamed lines 'Item 1', 'Item 2', and so on.
 3. If a line has both a quantity and a price without units (for example '5 biscuit 25' or 'jeera 100 45'), treat only the right-most number at the end of the line as the 'price' and keep the quantity in the 'item'.
 4. Never include: the date written at the top (such as 9/12/26), phone numbers, serial numbers (1, 2, 3...), or any total/balance already written at the bottom.
@@ -403,7 +403,7 @@ const PROMPT=`You are an experienced Indian grocery-store accountant. Read this 
 const SCHEMA={type:"OBJECT",properties:{
   last_serial_no:{type:"INTEGER",description:"Last serial number written on the slip, otherwise 0"},
   items:{type:"ARRAY",items:{type:"OBJECT",properties:{
-    item:{type:"STRING",description:"Short English item name (with quantity), or 'Item 1', 'Item 2'"},
+    item:{type:"STRING",description:"English item name (with quantity), or 'Item 1', 'Item 2'"},
     price:{type:"INTEGER",description:"Only the final price of that line, in whole rupees (no decimals)"},
     doubt:{type:"BOOLEAN",description:"true if a digit is blurry/struck out/unclear"},
     doubt_note:{type:"STRING",description:"Short reason if doubt is true, such as '7 or 1'; otherwise empty string"}},
@@ -415,24 +415,31 @@ const fail=(r,msg,id,key,model)=>{
   else if(r.status===429||r.status===503)cdSet(id,COOL);
   else if(r.status===404||r.status===400||r.status===403)cdSet("m|"+model,COOL);
 };
-function makeBody(b64,lv){
+function makeBody(b64,lv,tmp){
   const gc={responseMimeType:"application/json",responseSchema:SCHEMA};
-  if(lv)gc.thinkingConfig={thinkingLevel:lv};else gc.temperature=.1;
+  if(lv)gc.thinkingConfig={thinkingLevel:lv};
+  if(tmp)gc.temperature=.1;
   return{contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:gc};
 }
 async function gemCall(model,key,b64,level){
-  const call=async lv=>{
+  const call=async(lv,tmp)=>{
     const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),TIMEOUT);
     try{
       const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(makeBody(b64,lv)),signal:ac.signal});
+        {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(makeBody(b64,lv,tmp)),signal:ac.signal});
       const data=await r.json().catch(()=>({}));
       return{r,data};
     }finally{clearTimeout(tm)}
   };
-  const lv=noThink[model]?null:level;
-  let res=await call(lv);
-  if(!res.r.ok&&lv&&res.r.status===400&&/think/i.test(res.data?.error?.message||"")){noThink[model]=true;res=await call(null)}
+  let res;
+  for(let a=0;a<3;a++){
+    res=await call(noThink[model]?null:level,!noTemp[model]);
+    if(res.r.ok||res.r.status!==400)break;
+    const msg=res.data?.error?.message||"";
+    if(!noThink[model]&&level&&/think/i.test(msg))noThink[model]=true;
+    else if(!noTemp[model]&&/temperature/i.test(msg))noTemp[model]=true;
+    else break;
+  }
   return res;
 }
 async function runGemini(b64,models,level,status,sticky){
