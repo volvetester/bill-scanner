@@ -382,7 +382,7 @@ async function pick(file){
 }
 
 /* ---------- reading engine ---------- */
-const TIMEOUT=25000,DOUBT_LIMIT=5;
+const TIMEOUT=20000,MCOOL=5*60*1000,DOUBT_LIMIT=5;
 let lastB64=null,firstModel=null,scanId=0,vId=0,rowsVer=0;
 const noThink={},noTemp={};
 function makeTicker(id){
@@ -412,7 +412,8 @@ const SCHEMA={type:"OBJECT",properties:{
 const parse=t=>JSON.parse(String(t).replace(/<think>[\s\S]*?<\/think>/g,"").replace(/```json|```/g,"").trim());
 const fail=(r,msg,id,key,model)=>{
   if(r.status===400&&/api key/i.test(msg)||r.status===401)cdSet("inv|"+key.slice(-8),YEAR);
-  else if(r.status===429||r.status===503)cdSet(id,COOL);
+  else if(r.status===503)cdSet("m|"+model,MCOOL);
+  else if(r.status===429)cdSet(id,COOL);
   else if(r.status===404||r.status===400||r.status===403)cdSet("m|"+model,COOL);
 };
 function makeBody(b64,lv,tmp){
@@ -443,80 +444,89 @@ async function gemCall(model,key,b64,level){
   }
   return res;
 }
-async function runGemini(b64,models,level,status,sticky){
-  const gk=getKeys(GK);let lastErr="";
-  if(!gk.length)return{err:"No Gemini key."};
+const shortM=m=>String(m).replace(/^gemini-/,"").replace(/^qwen\//,"");
+async function runGemini(b64,models,level,status,sticky,log){
+  const gk=getKeys(GK);let lastErr="";log=log||[];
+  if(!gk.length)return{err:"No Gemini key.",log};
   const start=(parseInt(ls.get(LK),10)||0)%gk.length;
   for(const model of models){
     for(let n=0;n<gk.length;n++){
       const i=(start+n)%gk.length,key=gk[i],id=`g|${key.slice(-8)}|${model}`,cd=cdLoad();
       if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
-      status(`Sending to Gemini Key #${i+1} (${model})...`);
+      status(`Sending to Gemini Key #${i+1} (${shortM(model)})...`+(log.length?"  [previous: "+log[log.length-1]+"]":""));
+      const t0=performance.now(),sec=()=>((performance.now()-t0)/1000).toFixed(0)+"s";
+      const tag=`${shortM(model)} K${i+1}`;
       try{
         const{r,data}=await gemCall(model,key,b64,level);
-        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
+        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);log.push(`${tag} ✗ HTTP ${r.status} ${sec()}`);continue}
         const txt=data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if(!txt)continue;
-        const p=parse(txt);
+        if(!txt){lastErr="Empty reply ("+(data?.candidates?.[0]?.finishReason||data?.promptFeedback?.blockReason||"no text")+")";cdSet("m|"+model,MCOOL);log.push(`${tag} ✗ empty reply ${sec()}`);continue}
+        let p;
+        try{p=parse(txt)}catch(e){lastErr="Unreadable reply";cdSet("m|"+model,MCOOL);log.push(`${tag} ✗ bad JSON ${sec()}`);continue}
         if(sticky)ls.set(LK,String(i));
-        return{p,label:`Gemini Key #${i+1} (${model})`,model};
+        log.push(`${tag} ✓ ${sec()}`);
+        return{p,label:`Gemini Key #${i+1} (${model})`,model,log};
       }catch(err){
-        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet(id,2*60*1000)}
-        else lastErr=(err&&err.message)||lastErr;
+        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet("m|"+model,2*MCOOL);log.push(`${tag} ✗ timeout ${sec()}`)}
+        else{lastErr=(err&&err.message)||lastErr;log.push(`${tag} ✗ network ${sec()}`)}
       }
     }
   }
-  return{err:lastErr};
+  return{err:lastErr,log};
 }
-async function runGroq(b64,qk,status){
-  let lastErr="";
+async function runGroq(b64,qk,status,log){
+  let lastErr="";log=log||[];
   const gprompt=PROMPT+'\nReturn ONLY a JSON object exactly like {"last_serial_no":0,"items":[{"item":"Sugar 2kg","price":90,"doubt":false,"doubt_note":""}]}';
   for(const model of GROQ_MODELS){
     for(let i=0;i<qk.length;i++){
       const key=qk[i],id=`q|${key.slice(-8)}|${model}`,cd=cdLoad();
       if(cd["m|"+model]||cd["inv|"+key.slice(-8)]||cd[id])continue;
-      status(`Sending to Groq${qk.length>1?" Key #"+(i+1):""}...`);
+      status(`Sending to Groq${qk.length>1?" Key #"+(i+1):""}...`+(log.length?"  [previous: "+log[log.length-1]+"]":""));
+      const t0=performance.now(),sec=()=>((performance.now()-t0)/1000).toFixed(0)+"s",tag="Groq"+(qk.length>1?" K"+(i+1):"");
       const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),TIMEOUT);
       try{
         const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{method:"POST",signal:ac.signal,
           headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
-          body:JSON.stringify({model,temperature:.1,response_format:{type:"json_object"},
+          body:JSON.stringify({model,temperature:0,response_format:{type:"json_object"},
             messages:[{role:"user",content:[{type:"text",text:gprompt},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+b64}}]}]})});
         const data=await r.json().catch(()=>({}));
-        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);continue}
+        if(!r.ok){lastErr=data?.error?.message||("HTTP "+r.status);fail(r,lastErr,id,key,model);log.push(`${tag} ✗ HTTP ${r.status} ${sec()}`);continue}
         const txt=data?.choices?.[0]?.message?.content;
-        if(!txt)continue;
-        const p=parse(txt);
-        return{p,label:`Groq${qk.length>1?" Key #"+(i+1):""} (${model.split("/").pop()})`};
+        if(!txt){log.push(`${tag} ✗ empty reply ${sec()}`);continue}
+        let p;
+        try{p=parse(txt)}catch(e){lastErr="Unreadable reply";log.push(`${tag} ✗ bad JSON ${sec()}`);continue}
+        log.push(`${tag} ✓ ${sec()}`);
+        return{p,label:`Groq${qk.length>1?" Key #"+(i+1):""} (${model.split("/").pop()})`,log};
       }catch(err){
-        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet(id,2*60*1000)}
-        else lastErr=(err&&err.message)||lastErr;
+        if(err&&err.name==="AbortError"){lastErr="Timed out";cdSet(id,2*60*1000);log.push(`${tag} ✗ timeout ${sec()}`)}
+        else{lastErr=(err&&err.message)||lastErr;log.push(`${tag} ✗ network ${sec()}`)}
       }finally{clearTimeout(tm)}
     }
   }
-  return{err:lastErr};
+  return{err:lastErr,log};
 }
-function done(p,label,model,t0,b64){
+function done(p,label,model,t0,b64,log){
   lastSerial=Number(p.last_serial_no)||0;
   items=(p.items||[]).map((e,i)=>({item:e.item||`Item ${i+1}`,price:Math.round(Number(e.price))||0,doubt:Boolean(e.doubt),note:e.doubt_note||"",touched:false,alt:null}));
   currentId=null;dirty=true;firstModel=model||null;lastB64=b64;rowsVer++;
-  $("modelTag").textContent=`Read by: ${label} in ${((performance.now()-t0)/1000).toFixed(1)}s`;
+  $("modelTag").textContent=`Read by: ${label} in ${((performance.now()-t0)/1000).toFixed(1)}s`+(log&&log.length>1?" • Tried: "+log.join(" → "):"");
   render();
 }
 async function analyze(b64){
-  const t0=performance.now(),mode=ls.get(MK)||"auto",gk=getKeys(GK),qk=getKeys(QK);
+  const t0=performance.now(),mode=ls.get(MK)||"auto",gk=getKeys(GK),qk=getKeys(QK),log=[];
   let lastErr="API request failed.";
   if(mode==="auto"&&gk.length){
-    const r=await runGemini(b64,GEMINI_MODELS,"low",m=>tkMain.set(m),true);
-    if(r.p)return done(r.p,r.label,r.model,t0,b64);
+    const r=await runGemini(b64,GEMINI_MODELS,"low",m=>tkMain.set(m),true,log);
+    if(r.p)return done(r.p,r.label,r.model,t0,b64,log);
     if(r.err)lastErr=r.err;
   }
   if(qk.length){
-    const r=await runGroq(b64,qk,m=>tkMain.set(m));
-    if(r.p)return done(r.p,r.label,null,t0,b64);
+    const r=await runGroq(b64,qk,m=>tkMain.set(m),log);
+    if(r.p)return done(r.p,r.label,null,t0,b64,log);
     if(r.err)lastErr=r.err;
   }
-  throw new Error(lastErr==="API request failed."||!lastErr?"No working API key right now. Check Settings or tap Reset Key Status.":lastErr);
+  const base=lastErr==="API request failed."||!lastErr?"No working API key right now. Check Settings or tap Reset Key Status.":lastErr;
+  throw new Error(base+(log.length?"\nTried: "+log.join(" → "):""));
 }
 
 /* ---------- background double-check ---------- */
